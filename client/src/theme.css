@@ -1,0 +1,72 @@
+.app-theme-dark {
+  --app-page: #101827;
+  --app-surface: #1e293b;
+  --app-surface-raised: #273449;
+  --app-text: #f1f5f9;
+  --app-muted: #cbd5e1;
+  --app-border: #475569;
+  color: var(--app-text);
+  color-scheme: dark;
+}
+
+.app-theme-light {
+  color-scheme: light;
+}
+
+.app-theme-dark :is(h1, h2, h3, h4, h5, p, label, small, th, td, li) {
+  color: var(--app-text);
+}
+
+.app-theme-dark :is(input, select, textarea) {
+  background-color: var(--app-surface) !important;
+  color: var(--app-text) !important;
+  border-color: var(--app-border) !important;
+}
+
+.app-theme-dark :is(input, textarea)::placeholder {
+  color: var(--app-muted) !important;
+  opacity: 1;
+}
+
+.app-theme-dark :is(
+  .settings-glass-card,
+  .profile-right,
+  .edit-profile-card,
+  .password-card,
+  .filter-card,
+  .report-card,
+  .table-container,
+  .employee-card,
+  .withdrawal-card,
+  .loan-card,
+  .profile-card,
+  .support-card,
+  .activity-history-card
+) {
+  background-color: var(--app-surface) !important;
+  color: var(--app-text) !important;
+  border-color: var(--app-border) !important;
+}
+
+.app-theme-dark :is(table, thead, tbody, tr) {
+  background-color: var(--app-surface);
+  color: var(--app-text);
+}
+
+.app-theme-dark :is(th, td) {
+  border-color: var(--app-border) !important;
+}
+
+.app-theme-dark :is(.settings-hint, .muted, .text-muted, .description, .subtitle) {
+  color: var(--app-muted) !important;
+}
+
+.app-theme-dark .settings-page.light {
+  background: #101827;
+  color: var(--app-text);
+}
+
+.app-theme-dark .settings-page.light .settings-input-group :is(input, select) {
+  background: var(--app-surface);
+  color: var(--app-text);
+}

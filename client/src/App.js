@@ -26,6 +26,7 @@ import ResetPassword from "./pages/ResetPassword";
 import BalanceSheet from "./pages/BalanceSheet";
 import CashFlow from "./pages/CashFlow";
 import CheckBalance from "./pages/CheckBalance";
+import "./theme.css";
 
 function App() {
   const [token, setToken] = useState(localStorage.getItem("token"));
@@ -53,6 +54,7 @@ function App() {
   // Save language whenever it changes
   useEffect(() => {
     localStorage.setItem("language", language);
+    document.documentElement.lang = language;
   }, [language]);
 
   useEffect(() => {
@@ -105,6 +107,7 @@ function App() {
         {isAuthenticated && <Navbar />}
 
         <div
+          className={darkMode ? "app-theme-dark" : "app-theme-light"}
           style={{
             display: "flex",
             minHeight: "100vh",

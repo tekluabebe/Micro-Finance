@@ -4,8 +4,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
-import { useEffect, useRef, useState } from 'react';
-import type { ElementRef, ReactNode } from 'react';
+import { Children, createContext, useContext, useEffect, useRef, useState } from 'react';
+import type { ComponentProps, ElementRef, ReactNode } from 'react';
 import { useRouter } from 'expo-router';
 import { Picker } from '@react-native-picker/picker';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -17,9 +17,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
+  Text as NativeText,
   TextInput,
-  View,
+  View as NativeView,
 } from 'react-native';
 import {
   apiRequest,
@@ -29,6 +29,7 @@ import {
   type MemberSummary,
 } from './src/api';
 import { sectionPath, type AppSection } from './src/navigation';
+import { translateMobile } from './src/translations';
 
 type User = {
   firstName?: string;
@@ -192,6 +193,65 @@ const helpTopics = [
 
 const tokenStorageKey = 'microfinance-auth-token';
 const userStorageKey = 'microfinance-auth-user';
+const LocaleContext = createContext('English');
+const ThemeContext = createContext(false);
+
+function Text({ children, ...props }: ComponentProps<typeof NativeText>) {
+  const language = useContext(LocaleContext);
+  const darkMode = useContext(ThemeContext);
+  const localizedChildren = Children.map(children, (child) =>
+    typeof child === 'string' ? translateMobile(language, child) : child,
+  );
+  const currentStyle = StyleSheet.flatten(props.style);
+  const currentColor = String(currentStyle?.color || '').toLowerCase();
+  const darkTextColor =
+    currentColor === colors.muted || currentColor === colors.placeholder
+      ? '#cbd5e1'
+      : currentColor === colors.green
+        ? '#6ee7b7'
+        : currentColor === colors.darkGreen
+          ? '#a7f3d0'
+          : currentColor && !['#142033', '#000', '#000000'].includes(currentColor)
+            ? undefined
+            : '#f1f5f9';
+  return (
+    <NativeText
+      {...props}
+      style={[props.style, darkMode && darkTextColor ? { color: darkTextColor } : undefined]}
+    >
+      {localizedChildren}
+    </NativeText>
+  );
+}
+
+function View({ style, ...props }: ComponentProps<typeof NativeView>) {
+  const darkMode = useContext(ThemeContext);
+  const currentStyle = StyleSheet.flatten(style);
+  const background = String(currentStyle?.backgroundColor || '').toLowerCase();
+  const isLightSurface = [
+    '#fff',
+    '#ffffff',
+    '#fbfdff',
+    '#f3f7f6',
+    '#e8f5f0',
+    '#ecfdf5',
+    '#fff1f2',
+  ].includes(background);
+  return (
+    <NativeView
+      {...props}
+      style={[
+        style,
+        darkMode && isLightSurface
+          ? {
+              backgroundColor: background === '#e8f5f0' ? '#1f3b35' : '#1e293b',
+              borderColor: '#475569',
+            }
+          : undefined,
+      ]}
+    />
+  );
+}
 
 export default function App({ initialSection = 'Overview' }: { initialSection?: AppSection }) {
   return (
@@ -1740,6 +1800,8 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
     };
 
     return (
+      <LocaleContext.Provider value={savedLanguage}>
+        <ThemeContext.Provider value={darkMode}>
       <SafeAreaView style={[styles.safeArea, darkMode && styles.darkSafeArea]}>
         <StatusBar style={darkMode ? 'light' : 'dark'} />
         <View style={[styles.appHeader, darkMode && styles.darkSurface]}>
@@ -1753,7 +1815,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
           </Pressable>
           <View style={styles.headerTitles}>
             <Text numberOfLines={1} style={styles.headerTitle}>Micro-Finance</Text>
-            <Text numberOfLines={1} style={styles.headerSubtitle}>{activeSection} · {name}</Text>
+            <Text numberOfLines={1} style={styles.headerSubtitle}>{translateMobile(savedLanguage, activeSection)} · {name}</Text>
           </View>
           <Pressable
             accessibilityRole="button"
@@ -1778,7 +1840,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
           )}
 
           <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>{activeSection}</Text>
+            <Text style={[styles.sectionTitle, darkMode && styles.darkText]}>{translateMobile(savedLanguage, activeSection)}</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Refresh ${activeSection}`}
@@ -2831,12 +2893,12 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
               )}
 
               {activeSection === 'Settings' && (
-                <View style={styles.formCard}>
-                  <Text style={styles.formTitle}>System settings</Text>
+                <View style={[styles.formCard, darkMode && styles.darkCard]}>
+                  <Text style={[styles.formTitle, darkMode && styles.darkText]}>{translateMobile(savedLanguage, 'System settings')}</Text>
                   {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
                   {formSuccess ? <Text style={styles.successText}>{formSuccess}</Text> : null}
                   <InputField
-                    label="Language preference"
+                    label={translateMobile(savedLanguage, 'Language preference')}
                     options={['English', 'Amharic', 'Oromiffa', 'Tigrigna'].map((value) => ({ label: value, value }))}
                     value={savedLanguage}
                     onChangeText={(value) => {
@@ -2846,17 +2908,17 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     }}
                   />
                   <InputField
-                    label="Monthly late penalty (ETB)"
+                    label={translateMobile(savedLanguage, 'Monthly late penalty (ETB)')}
                     keyboardType="decimal-pad"
                     disabled={user.role.toLowerCase() !== 'admin'}
                     value={monthlyPenalty}
                     onChangeText={setMonthlyPenalty}
                   />
                   {user.role.toLowerCase() === 'admin' && (
-                    <ActionButton label="Save monthly late penalty" onPress={() => void saveMonthlyPenalty()} />
+                    <ActionButton label={translateMobile(savedLanguage, 'Save monthly late penalty')} onPress={() => void saveMonthlyPenalty()} />
                   )}
                   <SettingToggle
-                    label="Dark appearance"
+                    label={translateMobile(savedLanguage, 'Dark appearance')}
                     enabled={darkMode}
                     onToggle={() => {
                       const next = !darkMode;
@@ -2866,7 +2928,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     }}
                   />
                   <SettingToggle
-                    label="Email alerts"
+                    label={translateMobile(savedLanguage, 'Email alerts')}
                     enabled={emailNotification}
                     onToggle={() => {
                       const next = !emailNotification;
@@ -2876,7 +2938,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     }}
                   />
                   <SettingToggle
-                    label="Loan request notifications"
+                    label={translateMobile(savedLanguage, 'Loan request notifications')}
                     enabled={loanNotification}
                     onToggle={() => {
                       const next = !loanNotification;
@@ -2886,7 +2948,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     }}
                   />
                   <SettingToggle
-                    label="Password reset notifications"
+                    label={translateMobile(savedLanguage, 'Password reset notifications')}
                     enabled={passwordNotification}
                     onToggle={() => {
                       const next = !passwordNotification;
@@ -2896,7 +2958,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     }}
                   />
                   <SettingToggle
-                    label="Withdrawal notifications"
+                    label={translateMobile(savedLanguage, 'Withdrawal notifications')}
                     enabled={withdrawalNotification}
                     onToggle={() => {
                       const next = !withdrawalNotification;
@@ -2905,7 +2967,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                       });
                     }}
                   />
-                  <ActionButton label="Sign out" secondary onPress={() => void signOut()} />
+                  <ActionButton label={translateMobile(savedLanguage, 'Sign out')} secondary onPress={() => void signOut()} />
                 </View>
               )}
             </>
@@ -2921,7 +2983,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
               style={styles.bottomNavigationItem}
             >
               <Text style={[styles.bottomNavigationText, activeSection === section && styles.bottomNavigationTextSelected]}>
-                {section}
+                {translateMobile(savedLanguage, section)}
               </Text>
             </Pressable>
           ))}
@@ -2951,7 +3013,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     style={[styles.drawerItem, activeSection === section && styles.drawerItemSelected]}
                   >
                     <Text style={[styles.drawerItemText, activeSection === section && styles.drawerItemTextSelected]}>
-                      {section}
+                      {translateMobile(savedLanguage, section)}
                     </Text>
                   </Pressable>
                 ))}
@@ -2961,6 +3023,8 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
           </View>
         )}
       </SafeAreaView>
+        </ThemeContext.Provider>
+      </LocaleContext.Provider>
     );
   }
 
@@ -3378,13 +3442,15 @@ function SummaryCard({
   value: string;
   icon: string;
 }) {
+  const darkMode = useContext(ThemeContext);
+  const language = useContext(LocaleContext);
   return (
-    <View style={styles.summaryCard}>
+    <View style={[styles.summaryCard, darkMode && styles.darkCard]}>
       <View style={styles.summaryIcon}>
         <Text style={styles.summaryIconText}>{icon}</Text>
       </View>
-      <Text style={styles.summaryLabel}>{label}</Text>
-      <Text adjustsFontSizeToFit minimumFontScale={0.75} style={styles.summaryValue}>
+      <Text style={[styles.summaryLabel, darkMode && styles.darkMutedText]}>{translateMobile(language, label)}</Text>
+      <Text adjustsFontSizeToFit minimumFontScale={0.75} style={[styles.summaryValue, darkMode && styles.darkText]}>
         {value}
       </Text>
     </View>
@@ -3400,28 +3466,34 @@ function RecordCard({
   subtitle: string;
   children?: ReactNode;
 }) {
+  const darkMode = useContext(ThemeContext);
+  const language = useContext(LocaleContext);
   return (
-    <View style={styles.recordCard}>
-      <Text style={styles.recordTitle}>{title}</Text>
-      <Text style={styles.recordSubtitle}>{subtitle}</Text>
+    <View style={[styles.recordCard, darkMode && styles.darkCard]}>
+      <Text style={[styles.recordTitle, darkMode && styles.darkText]}>{translateMobile(language, title)}</Text>
+      <Text style={[styles.recordSubtitle, darkMode && styles.darkMutedText]}>{translateMobile(language, subtitle)}</Text>
       {children ? <View style={styles.recordDetails}>{children}</View> : null}
     </View>
   );
 }
 
 function DetailRow({ label, value }: { label: string; value?: string }) {
+  const darkMode = useContext(ThemeContext);
+  const language = useContext(LocaleContext);
   return (
     <View style={styles.detailRow}>
-      <Text style={styles.detailLabel}>{label}</Text>
-      <Text style={styles.detailValue}>{value || '—'}</Text>
+      <Text style={[styles.detailLabel, darkMode && styles.darkMutedText]}>{translateMobile(language, label)}</Text>
+      <Text style={[styles.detailValue, darkMode && styles.darkText]}>{value || '—'}</Text>
     </View>
   );
 }
 
 function EmptyState({ message }: { message: string }) {
+  const darkMode = useContext(ThemeContext);
+  const language = useContext(LocaleContext);
   return (
-    <View style={styles.emptyState}>
-      <Text style={styles.emptyStateText}>{message}</Text>
+    <View style={[styles.emptyState, darkMode && styles.darkCard]}>
+      <Text style={[styles.emptyStateText, darkMode && styles.darkMutedText]}>{translateMobile(language, message)}</Text>
     </View>
   );
 }
@@ -3445,14 +3517,16 @@ function InputField({
   keyboardType?: 'default' | 'number-pad' | 'decimal-pad' | 'phone-pad';
   options?: { label: string; value: string }[];
 }) {
+  const darkMode = useContext(ThemeContext);
+  const language = useContext(LocaleContext);
   return (
     <View style={styles.fieldContainer}>
-      <Text style={styles.fieldLabel}>{label}</Text>
+      <Text style={[styles.fieldLabel, darkMode && styles.darkText]}>{translateMobile(language, label)}</Text>
       {options ? (
-        <View style={styles.pickerContainer}>
-          <Picker enabled={!disabled} selectedValue={value || options[0]?.value || ''} onValueChange={onChangeText} style={styles.picker}>
+        <View style={[styles.pickerContainer, darkMode && styles.darkInput]}>
+          <Picker enabled={!disabled} selectedValue={value || options[0]?.value || ''} onValueChange={onChangeText} style={[styles.picker, darkMode && styles.darkText]}>
             {options.map((option) => (
-              <Picker.Item key={option.value} label={option.label} value={option.value} />
+              <Picker.Item key={option.value} label={translateMobile(language, option.label)} value={option.value} color={darkMode ? '#f1f5f9' : colors.ink} />
             ))}
           </Picker>
         </View>
@@ -3465,7 +3539,7 @@ function InputField({
           placeholder={placeholder || label}
           placeholderTextColor={colors.placeholder}
           secureTextEntry={secureTextEntry}
-          style={styles.input}
+          style={[styles.input, darkMode && styles.darkInput]}
           value={value}
         />
       )}
@@ -3484,14 +3558,16 @@ function ActionButton({
   secondary?: boolean;
   disabled?: boolean;
 }) {
+  const language = useContext(LocaleContext);
+  const darkMode = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
-      style={[styles.actionButton, secondary && styles.actionButtonSecondary, disabled && styles.primaryButtonDisabled]}
+      style={[styles.actionButton, secondary && styles.actionButtonSecondary, darkMode && secondary && styles.darkSecondaryButton, disabled && styles.primaryButtonDisabled]}
     >
-      <Text style={[styles.actionButtonText, secondary && styles.actionButtonTextSecondary]}>{label}</Text>
+      <Text style={[styles.actionButtonText, secondary && styles.actionButtonTextSecondary, darkMode && secondary && styles.darkText]}>{translateMobile(language, label)}</Text>
     </Pressable>
   );
 }
@@ -3505,22 +3581,25 @@ function SettingToggle({
   enabled: boolean;
   onToggle: () => void;
 }) {
+  const language = useContext(LocaleContext);
+  const darkMode = useContext(ThemeContext);
   return (
     <Pressable
       accessibilityRole="switch"
       accessibilityState={{ checked: enabled }}
       onPress={onToggle}
-      style={styles.settingToggle}
+      style={[styles.settingToggle, darkMode && styles.darkCard]}
     >
-      <Text style={styles.detailLabel}>{label}</Text>
+      <Text style={[styles.detailLabel, darkMode && styles.darkMutedText]}>{translateMobile(language, label)}</Text>
       <Text style={[styles.settingToggleValue, enabled && styles.settingToggleValueActive]}>
-        {enabled ? 'On' : 'Off'}
+        {translateMobile(language, enabled ? 'On' : 'Off')}
       </Text>
     </Pressable>
   );
 }
 
 function JsonDisplay({ data }: { data: unknown }) {
+  const darkMode = useContext(ThemeContext);
   if (data === null || data === undefined || (Array.isArray(data) && data.length === 0)) {
     return <EmptyState message="No data available." />;
   }
@@ -3528,7 +3607,7 @@ function JsonDisplay({ data }: { data: unknown }) {
     return (
       <View style={styles.jsonList}>
         {data.map((item, index) => (
-          <View key={index} style={styles.jsonCard}>
+          <View key={index} style={[styles.jsonCard, darkMode && styles.darkCard]}>
             <JsonDisplay data={item} />
           </View>
         ))}
@@ -3552,7 +3631,7 @@ function JsonDisplay({ data }: { data: unknown }) {
       </View>
     );
   }
-  return <Text style={styles.detailValue}>{String(data)}</Text>;
+  return <Text style={[styles.detailValue, darkMode && styles.darkText]}>{String(data)}</Text>;
 }
 
 const colors = {
@@ -3583,6 +3662,25 @@ const styles = StyleSheet.create({
   },
   darkSurface: {
     backgroundColor: '#142033',
+  },
+  darkCard: {
+    backgroundColor: '#1e293b',
+    borderColor: '#475569',
+  },
+  darkText: {
+    color: '#f1f5f9',
+  },
+  darkMutedText: {
+    color: '#cbd5e1',
+  },
+  darkInput: {
+    backgroundColor: '#1e293b',
+    borderColor: '#475569',
+    color: '#f1f5f9',
+  },
+  darkSecondaryButton: {
+    backgroundColor: '#273449',
+    borderColor: '#64748b',
   },
   contentScroll: {
     flex: 1,
