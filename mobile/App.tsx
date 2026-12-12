@@ -847,9 +847,63 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
 
   const updateFormValue = (field: string, value: string) => {
     if (field === 'loanId') setSelectedPaymentMonths([]);
+    if (activeSection === 'Savings' && ['employeeId', 'month', 'year'].includes(field)) {
+      const nextValues = { ...formValues, [field]: value };
+      if (nextValues.employeeId && nextValues.month && nextValues.year) {
+        const selectedMember = dashboard?.members.find((member) => member._id === nextValues.employeeId);
+        const memberId = selectedMember?.memberId || '';
+        const memberDeposits = (dashboard?.savings || []).filter((record) => {
+          const recordEmployeeId = record.employeeId && typeof record.employeeId !== 'string'
+            ? record.employeeId._id
+            : record.employeeId;
+          const recordMemberId = record.memberId ||
+            (record.employeeId && typeof record.employeeId !== 'string'
+              ? record.employeeId.memberId
+              : '');
+          return String(recordEmployeeId) === nextValues.employeeId ||
+            (Boolean(memberId) && String(recordMemberId) === memberId);
+        });
+        const alreadyDeposited = memberDeposits.some(
+          (record) => record.month === nextValues.month && String(record.year) === nextValues.year,
+        );
+        setActionError(alreadyDeposited ? 'A deposit already exists for this member and month.' : '');
+
+        const sortedDeposits = [...memberDeposits].sort(
+          (first, second) =>
+            new Date(Number(second.year), months.indexOf(second.month || '')).getTime() -
+            new Date(Number(first.year), months.indexOf(first.month || '')).getTime(),
+        );
+        const lastDeposit = sortedDeposits[0];
+        const lastDate = lastDeposit
+          ? new Date(Number(lastDeposit.year), months.indexOf(lastDeposit.month || ''))
+          : null;
+        const targetDate = new Date(Number(nextValues.year), months.indexOf(nextValues.month));
+        const monthGap = lastDate
+          ? (targetDate.getFullYear() - lastDate.getFullYear()) * 12 +
+            targetDate.getMonth() - lastDate.getMonth()
+          : 1;
+        if (monthGap > 0) {
+          const missedMonths = Math.max(0, monthGap - 1);
+          setFormValues((current) => ({
+            ...current,
+            [field]: value,
+            normalSaving: String((missedMonths + 1) * 200),
+            latePenalty: String(missedMonths * 10),
+            registrationFee: memberDeposits.length === 0 ? '500' : '0',
+            ...(selectedMember?.category === 'Child'
+              ? { sharedPurchase: '0', depositForPurchase: '0' }
+              : {}),
+          }));
+          return;
+        }
+      }
+    }
     setFormValues((current) => ({
       ...current,
       [field]: value,
+      ...(field === 'sharedPurchase'
+        ? { depositForPurchase: String(amount(value) * 500) }
+        : {}),
       ...(field === 'loanId'
         ? {
           amountPaid: (() => {
@@ -875,6 +929,9 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
               ? record.employeeId._id
               : record.employeeId) === value,
           ) ? '0' : '500',
+          ...(dashboard?.members.find((member) => member._id === value)?.category === 'Child'
+            ? { sharedPurchase: '0', depositForPurchase: '0' }
+            : {}),
         }
         : {}),
     }));
@@ -967,6 +1024,9 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
           const depositDate = lastDate
             ? new Date(lastDate.getFullYear(), lastDate.getMonth() + index + 1)
             : targetDate;
+          const sharedPurchaseQuantity = selectedMember?.category === 'Child'
+            ? 0
+            : amount(formValues.sharedPurchase);
           await apiRequest('/deposits', {
             token,
             method: 'POST',
@@ -977,8 +1037,8 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
               year: String(depositDate.getFullYear()),
               normalSaving: 200,
               voluntarySaving: index === depositsDue - 1 ? amount(formValues.voluntarySaving) : 0,
-              sharedPurchase: index === depositsDue - 1 ? amount(formValues.sharedPurchase) : 0,
-              depositForPurchase: index === depositsDue - 1 ? amount(formValues.sharedPurchase) * 500 : 0,
+              sharedPurchase: index === depositsDue - 1 ? sharedPurchaseQuantity : 0,
+              depositForPurchase: index === depositsDue - 1 ? sharedPurchaseQuantity * 500 : 0,
               registrationFee: index === 0 && memberDeposits.length === 0 ? amount(formValues.registrationFee) : 0,
               latePenalty: index < missedMonths ? 10 : 0,
             }),
@@ -2123,6 +2183,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     subtitle={`${memberName(deposit.employeeId)} · Regular ${formatMoney(deposit.normalSaving)} · Voluntary ${formatMoney(deposit.voluntarySaving)}`}
                   >
                     <DetailRow label="Shared purchase" value={formatMoney(deposit.sharedPurchase)} />
+                    <DetailRow label="Deposit for purchase" value={formatMoney(deposit.depositForPurchase)} />
                     <DetailRow label="Registration fee" value={formatMoney(deposit.registrationFee)} />
                     <DetailRow label="Late penalty" value={formatMoney(deposit.latePenalty)} />
                   </RecordCard>
@@ -2313,7 +2374,7 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                       }}
                     />
                   )}
-                  {getFormFields(activeSection, isMemberRole, dashboard, Boolean(editingMemberId), formValues.loanId)
+                  {getFormFields(activeSection, isMemberRole, dashboard, Boolean(editingMemberId), formValues.loanId, formValues)
                     .filter((field) => !(activeSection === 'Payments' && multiplePayment && field.name === 'monthYear'))
                     .map((field) => (
                     <InputField
@@ -3226,6 +3287,7 @@ function getFormFields(
   dashboard: MobileDashboard,
   isEditingMember = false,
   selectedLoanId = '',
+  formValues: Record<string, string> = {},
 ): FormFieldConfig[] {
   const memberOptions = dashboard.members.filter((member) => member.role === 'member').map((member) => ({
     value: member._id,
@@ -3256,13 +3318,16 @@ function getFormFields(
     ];
   }
   if (section === 'Savings') {
+    const selectedMember = dashboard.members.find((member) => member._id === formValues.employeeId);
+    const isChild = selectedMember?.category === 'Child';
     return [
       { name: 'employeeId', label: 'Member', options: memberOptions },
       { name: 'month', label: 'Month', options: months.map((value) => ({ label: value, value })) },
       { name: 'year', label: 'Year', keyboardType: 'number-pad' },
       { name: 'normalSaving', label: 'Regular savings (ETB)', keyboardType: 'decimal-pad' },
       { name: 'voluntarySaving', label: 'Voluntary savings (ETB)', keyboardType: 'decimal-pad' },
-      { name: 'sharedPurchase', label: 'Shared purchase quantity', keyboardType: 'decimal-pad' },
+      { name: 'sharedPurchase', label: isChild ? 'Shared purchase unavailable for child member' : 'Shared purchase quantity', keyboardType: 'decimal-pad', disabled: isChild },
+      { name: 'depositForPurchase', label: 'Deposit for purchase (500 ETB per unit)', keyboardType: 'decimal-pad', disabled: true },
       { name: 'registrationFee', label: 'Registration fee (ETB)', keyboardType: 'decimal-pad' },
       { name: 'latePenalty', label: 'Late penalty (ETB)', keyboardType: 'decimal-pad' },
     ];

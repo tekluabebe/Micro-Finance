@@ -1631,10 +1631,14 @@ app.post("/api/deposits", async (req, res) => {
   try {
 
     let memberId = req.body.memberId;
+    const employeeId = req.body.employeeId;
+    if (!employeeId || !req.body.month || !req.body.year) {
+      return res.status(400).json({ message: "Member, month, and year are required" });
+    }
 
     // If memberId not provided, fetch from employee
     if (!memberId) {
-      const employee = await Employee.findById(req.body.employeeId);
+      const employee = await Employee.findById(employeeId);
       if (!employee) {
         return res.status(400).json({
           message: "Employee not found"
@@ -1643,20 +1647,43 @@ app.post("/api/deposits", async (req, res) => {
       memberId = employee.memberId;
     }
 
+    const employee = await Employee.findById(employeeId);
+    if (!employee) {
+      return res.status(400).json({ message: "Employee not found" });
+    }
+
+    const memberDeposits = await Deposit.find({
+      $or: [
+        { employeeId },
+        { memberId: memberId || employee.memberId }
+      ],
+      month: req.body.month,
+      year: String(req.body.year)
+    }).limit(1);
+    if (memberDeposits.length > 0) {
+      return res.status(409).json({
+        message: "A deposit already exists for this member and month"
+      });
+    }
+
+    const isChild = String(employee.category || "").toLowerCase() === "child";
+    const sharedPurchase = isChild ? 0 : (Number(req.body.sharedPurchase) || 0);
+    const depositForPurchase = sharedPurchase * 500;
+
     const d = new Deposit({
 
-      employeeId: req.body.employeeId,
-      memberId: memberId,
+      employeeId,
+      memberId: memberId || employee.memberId,
 
       month: req.body.month,
       year: req.body.year,
 
       normalSaving: Number(req.body.normalSaving) || 0,
       voluntarySaving: Number(req.body.voluntarySaving) || 0,
-      sharedPurchase: Number(req.body.sharedPurchase) || 0,
+      sharedPurchase,
       registrationFee: Number(req.body.registrationFee) || 0,
       latePenalty: Number(req.body.latePenalty) || 0,
-      depositForPurchase: Number(req.body.depositForPurchase) || 0
+      depositForPurchase
 
     });
 
