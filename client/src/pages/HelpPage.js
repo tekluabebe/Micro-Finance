@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import API from "../services/api";
 import { useAppContext } from "./context";
 import { translate } from "../utils/translations";
@@ -14,178 +14,30 @@ import {
   FaKeyboard,
   FaQuestionCircle,
   FaInfoCircle,
-    FaGoogle,
   FaPaperPlane,
   FaTimes,
 } from "react-icons/fa";
 
 export default function HelpPage({ isSidebarOpen = true }) {
-  const { language } = useAppContext();
-  const t = (text) => translate(language, text);
+  const { language, darkMode } = useAppContext();
+  const t = useCallback((text) => translate(language, text), [language]);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [searchTerm, setSearchTerm] = useState("");
   const [showSupportModal, setShowSupportModal] = useState(false);
-const [supportMode, setSupportMode] = useState("login");
-const [supportUser, setSupportUser] = useState(null);
-const [supportRequests, setSupportRequests] = useState([]);
-const [supportResponses, setSupportResponses] = useState([]);
-const [showRequestsList, setShowRequestsList] = useState(false);
-const [showResponsesList, setShowResponsesList] = useState(false);
-const [unreadRequestsCount, setUnreadRequestsCount] = useState(0);
-const [unreadResponsesCount, setUnreadResponsesCount] = useState(0);
-const [responseText, setResponseText] = useState("");
-const [selectedRequestId, setSelectedRequestId] = useState(null);
- const [isAdmin, setIsAdmin] = useState(false); 
-const [supportForm, setSupportForm] = useState({
-  name: "",
-  email: "",
-  password: "",
-  recipientEmail: "",
-  question: "",
-});
-
-// Delete these lines from their current location:
-const isNotificationEnabled = (key) =>
-  localStorage.getItem(key) !== "false";
-
-const supportNotificationEnabled =
-  isNotificationEnabled("emailNotification");
-
-// (or wherever you handle login)
-
-const handleLogin = async (e) => {
-  e.preventDefault();
-  
-  try {
-    const { data } = await API.post("/auth/login", {
-      memberId,
-      password,
-      role
-    });
-
-    if (data.success) {
-      // 🔥 Save userRole to localStorage
-      localStorage.setItem("userRole", data.user.role);
-      localStorage.setItem("memberId", data.user.memberId);
-      localStorage.setItem("fullName", data.user.fullName);
-      
-      // Redirect to dashboard
-      window.location.href = "/dashboard";
-    }
-  } catch (err) {
-    alert(err.response?.data?.message || t("Login failed"));
-  }
-};
-const [sendingRequest, setSendingRequest] = useState(false);
-
-const handleSupportChange = (e) => {
-  setSupportForm((prev) => ({
-    ...prev,
-    [e.target.name]: e.target.value,
-  }));
-};
-
-
-
-const handleSupportAuth = async (e) => {
-  e.preventDefault();
-
-  if (
-    supportMode === "register" &&
-    !window.confirm("Create this support account?\n\nOK: Create account\nCancel: Return to the form")
-  ) {
-    return;
-  }
-
-  try {
-    const endpoint =
-      supportMode === "login"
-        ? "/support/auth/login"
-        : "/support/auth/register";
-
-    const { data } = await API.post(endpoint, {
-      name: supportForm.name,
-      email: supportForm.email,
-      password: supportForm.password,
-    });
-
-    // 🔥 Save supportUser to localStorage
-    localStorage.setItem("supportToken", data.token);
-    localStorage.setItem("supportUser", JSON.stringify(data.user || data));
-    
-    setSupportUser(data.user || data);
-    
-    alert(
-      supportMode === "login"
-        ? t("Support account login successful.")
-        : t("Support account created successfully.")
-    );
-  } catch (error) {
-    console.error("Support request error:", error.response?.data || error);
-    alert(
-      error.response?.data?.message ||
-      "Unable to process support request."
-    );
-  }
-};
-
-const handleGoogleLogin = () => {
-  window.location.href = `${API.defaults.baseURL}/support/auth/google`;
-};
-
-const handleSendSupportRequest = async (e) => {
-  e.preventDefault();
-
-  if (!supportForm.recipientEmail || !supportForm.question.trim()) {
-    alert(t("Please enter the recipient email and your question."));
-    return;
-  }
-
-  if (!window.confirm("Send this support request?\n\nOK: Send\nCancel: Return to the form")) {
-    return;
-  }
-
-  setSendingRequest(true);
-
-  try {
-await API.post(
-  "/support/requests",
-  {
-    recipientEmail: supportForm.recipientEmail,
-    question: supportForm.question,
-  },
-  {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("supportToken")}`,
-    },
-  }
-);
-
-    alert(t("Your support request was sent successfully."));
-
-    setSupportForm((prev) => ({
-      ...prev,
-      question: "",
-    }));
-
-    setShowSupportModal(false);
-  } catch (error) {
-    alert(
-      error.response?.data?.message ||
-        t("Unable to send the support request.")
-    );
-  } finally {
-    setSendingRequest(false);
-  }
-};
-
-useEffect(() => {
-  const userRole = localStorage.getItem("userRole");
-  console.log("🔍 DEBUG - userRole from localStorage:", userRole);
-  console.log("🔍 DEBUG - isAdmin will be:", userRole?.toLowerCase() === "admin");
-  
-  setIsAdmin(userRole?.toLowerCase() === "admin");
-}, []);
+  const [employees, setEmployees] = useState([]);
+  const [recipientEmployeeId, setRecipientEmployeeId] = useState("");
+  const [supportQuestion, setSupportQuestion] = useState("");
+  const [responseDrafts, setResponseDrafts] = useState({});
+  const [assignedRequests, setAssignedRequests] = useState([]);
+  const [ownRequests, setOwnRequests] = useState([]);
+  const [assignedFilter, setAssignedFilter] = useState("all");
+  const [ownFilter, setOwnFilter] = useState("all");
+  const [assignedExpanded, setAssignedExpanded] = useState(false);
+  const [ownExpanded, setOwnExpanded] = useState(false);
+  const [supportError, setSupportError] = useState("");
+  const [supportStatus, setSupportStatus] = useState("");
+  const [sendingRequest, setSendingRequest] = useState(false);
+  const selectedEmployee = employees.find((employee) => employee._id === recipientEmployeeId);
 
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth <= 768);
@@ -194,182 +46,109 @@ useEffect(() => {
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-    useEffect(() => {
-    const userRole = localStorage.getItem("userRole");
-    console.log("📌 User Role from localStorage:", userRole); // Debug log
-    setIsAdmin(userRole?.toLowerCase() === "admin");
-  }, []);
-
-
-useEffect(() => {
-  if (!isAdmin || !supportNotificationEnabled) {
-    setSupportRequests([]);
-    setUnreadRequestsCount(0);
-    return;
-  }
-
-  fetch(`${process.env.REACT_APP_API_URL}/api/support/requests/admin/all`)
-    .then((res) => res.json())
-    .then((data) => {
-      setSupportRequests(Array.isArray(data) ? data : []);
-      setUnreadRequestsCount(Array.isArray(data) ? data.length : 0);
-    })
-    .catch((err) => {
-      console.error("Support request notification error:", err);
-      setSupportRequests([]);
-      setUnreadRequestsCount(0);
-    });
-}, [isAdmin, supportNotificationEnabled]); // Depend on isAdmin
-
-// Make sure this useEffect is fetching responses correctly for NON-ADMIN users
-useEffect(() => {
-  if (isAdmin || !supportNotificationEnabled) {
-    setSupportResponses([]);
-    setUnreadResponsesCount(0);
-    return;
-  }
-
-  const savedUser = localStorage.getItem("supportUser");
-  if (!savedUser) return;
-
-  try {
-    const user = JSON.parse(savedUser);
-    const userId = user.id || user._id;
-
-    if (!userId) return;
-
-    fetch(
-      `${process.env.REACT_APP_API_URL}/api/support/responses/${userId}`
-    )
-      .then((res) => res.json())
-      .then((data) => {
-        const responses = Array.isArray(data) ? data : [];
-        setSupportResponses(responses);
-        setUnreadResponsesCount(responses.length);
-      })
-      .catch((err) => {
-        console.error("Support response notification error:", err);
-        setSupportResponses([]);
-        setUnreadResponsesCount(0);
-      });
-  } catch {
-    setSupportResponses([]);
-    setUnreadResponsesCount(0);
-  }
-}, [isAdmin, supportNotificationEnabled]); // Re-run when isAdmin changes // Depend on isAdmin
-
-
-// Add handler for sending response (Admin)
-// Add handler for sending response (Admin)
-const handleSendResponse = async (requestId) => {
-  if (!responseText.trim()) {
-    alert(t("Please enter a response message"));
-    return;
-  }
-
-  if (!window.confirm("Send this response?\n\nOK: Send\nCancel: Return to the form")) {
-    return;
-  }
-
-  try {
-    const res = await fetch(
-      `${process.env.REACT_APP_API_URL}/api/support/responses`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          supportRequestId: requestId,
-          response: responseText,
-        }),
-      }
-    );
-    const data = await res.json();
-
-    if (res.ok) {
-      alert(t("Response sent successfully ✅"));
-      setResponseText("");
-      setSelectedRequestId(null);
-      
-      // 🔥 REMOVE the replied request from the list immediately
-      setSupportRequests(prev => 
-        prev.filter(req => req._id !== requestId)
-      );
-      
-      // 🔥 UPDATE the badge count
-      setUnreadRequestsCount(prev => Math.max(0, prev - 1));
-      
-    } else {
-      alert(data.message || t("Failed to send response"));
-    }
-  } catch (err) {
-    console.error("Error:", err);
-    alert(t("Error sending response"));
-  }
-};
-
-// Add handler to mark response as read (User)
-// Add handler to mark response as read (User)
-const handleMarkResponseRead = async (responseId) => {
-  try {
-    const res = await fetch(
-      `${process.env.REACT_APP_API_URL}/api/support/responses/${responseId}/read`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-      }
-    );
-
-    if (res.ok) {
-      // 🔥 Remove from list
-      setSupportResponses(prev => 
-        prev.filter(r => r._id !== responseId)
-      );
-      
-      // 🔥 Decrease the badge count
-      setUnreadResponsesCount(prev => Math.max(0, prev - 1));
-      
-      alert(t("✅ Marked as read"));
-    }
-  } catch (err) {
-    console.error("Error:", err);
-  }
-};
-
-
-
-// Add this useEffect to handle redirect after Google login:
-
-useEffect(() => {
-  const params = new URLSearchParams(window.location.search);
-  const token = params.get("supportToken");
-  const error = params.get("error");
-
-  if (error) {
-    alert(t("Google login failed. Please try again."));
-    return;
-  }
-
-  if (token) {
-    localStorage.setItem("supportToken", token);
-    
-    // 🔥 Parse token and save supportUser
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    const supportUserData = {
-      id: payload.id,
-      email: payload.email,
-    };
-    
-    localStorage.setItem("supportUser", JSON.stringify(supportUserData));
-    setSupportUser(supportUserData);
-
-    // Show the support modal to send request
-    setShowSupportModal(true);
-    
-    window.history.replaceState({}, document.title, "/help");
-  }
+const loadEmployeeSupport = useCallback(async () => {
+  const [employeeResult, inboxResult, sentResult] = await Promise.all([
+    API.get("/help/employees"),
+    API.get("/help/requests/inbox"),
+    API.get("/help/requests/sent"),
+  ]);
+  setEmployees(employeeResult.data);
+  setAssignedRequests(inboxResult.data);
+  setOwnRequests(sentResult.data);
 }, []);
 
-const userRole = localStorage.getItem("userRole")?.toLowerCase();
+useEffect(() => {
+  let active = true;
+  const load = () => {
+    loadEmployeeSupport().catch((loadError) => {
+      if (active) {
+        setSupportError(t(loadError.response?.data?.message || "Unable to load support messages."));
+      }
+    });
+  };
+  load();
+  const intervalId = window.setInterval(load, 30000);
+  return () => {
+    active = false;
+    window.clearInterval(intervalId);
+  };
+}, [loadEmployeeSupport, t]);
+
+const handleSendEmployeeSupportRequest = async (event) => {
+  event.preventDefault();
+  if (!recipientEmployeeId || !supportQuestion.trim()) {
+    setSupportError(t("Select an employee and enter your question."));
+    return;
+  }
+
+  setSendingRequest(true);
+  setSupportError("");
+  setSupportStatus("");
+  try {
+    await API.post("/help/requests", {
+      recipientEmployeeId,
+      question: supportQuestion.trim(),
+    });
+    setSupportQuestion("");
+    setRecipientEmployeeId("");
+    setShowSupportModal(false);
+    setSupportStatus(t("Your support request was sent successfully."));
+    loadEmployeeSupport().catch((loadError) => {
+      setSupportError(t(loadError.response?.data?.message || "Unable to refresh support messages."));
+    });
+  } catch (sendError) {
+    setSupportError(t(sendError.response?.data?.message || "Unable to send the support request."));
+  } finally {
+    setSendingRequest(false);
+  }
+};
+
+const handleSendEmployeeSupportResponse = async (requestId) => {
+  const response = responseDrafts[requestId]?.trim();
+  if (!response) {
+    setSupportError(t("Enter a response before sending."));
+    return;
+  }
+
+  setSupportError("");
+  setSupportStatus("");
+  try {
+    await API.post(`/help/requests/${requestId}/respond`, { response });
+    setResponseDrafts((current) => ({ ...current, [requestId]: "" }));
+    setSupportStatus(t("Response sent successfully."));
+    loadEmployeeSupport().catch((loadError) => {
+      setSupportError(t(loadError.response?.data?.message || "Unable to refresh support messages."));
+    });
+  } catch (responseError) {
+    setSupportError(t(responseError.response?.data?.message || "Unable to send the support response."));
+  }
+};
+
+const handleMarkAllNotificationsRead = async (box) => {
+  setSupportError("");
+  setSupportStatus("");
+  try {
+    await API.put("/help/requests/read-all", { box });
+    await loadEmployeeSupport();
+    setSupportStatus(t("Notifications marked as read."));
+  } catch (readError) {
+    setSupportError(t(readError.response?.data?.message || "Unable to mark notifications as read."));
+  }
+};
+
+const isUnreadNotification = (request, box) =>
+  box === "inbox"
+    ? !request.recipientReadAt
+    : request.status === "responded" && !request.senderReadAt;
+
+const filterNotifications = (requests, box, filter) =>
+  requests.filter((request) =>
+    filter === "all" ||
+    (filter === "unread" ? isUnreadNotification(request, box) : !isUnreadNotification(request, box))
+  );
+
+const visibleAssignedRequests = filterNotifications(assignedRequests, "inbox", assignedFilter);
+const visibleOwnRequests = filterNotifications(ownRequests, "sent", ownFilter);
 
   const currentLeftMargin = isMobile
     ? "0px"
@@ -379,6 +158,8 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
 
   const dynamicContainerStyle = {
     ...styles.container,
+    backgroundColor: darkMode ? "#101827" : "#ffffff",
+    color: darkMode ? "#f1f5f9" : "#202225",
     marginLeft: currentLeftMargin,
     width: isMobile ? "100%" : `calc(100% - ${currentLeftMargin})`,
   };
@@ -436,146 +217,155 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
   const hasResults = showLoanGuide || showFaq || showSecurity || showQuickActions || showSupport || showHours;
  
   return (
-    <div className="help-page-container" style={dynamicContainerStyle}>
+    <div className={`help-page-container ${darkMode ? "dark" : "light"}`} style={dynamicContainerStyle}>
 
-           {/* ADMIN SUPPORT REQUESTS PANEL */}
-          {isAdmin && (
-              <div style={styles.notificationBadge}>
+      <section className="support-activity">
+        {supportError && <p role="alert" className="support-message support-error">{supportError}</p>}
+        {supportStatus && <p role="status" className="support-message support-success">{supportStatus}</p>}
+        <div className="support-activity-grid">
+          <div className="support-activity-card">
+            <header className="notification-header">
+              <button
+                type="button"
+                className="notification-toggle"
+                aria-expanded={assignedExpanded}
+                aria-controls="assigned-support-notifications"
+                onClick={() => setAssignedExpanded((expanded) => !expanded)}
+              >
+                <span className="notification-toggle-title" role="heading" aria-level="2">{t("Requests assigned to you")}</span>
+                {assignedRequests.some((request) => isUnreadNotification(request, "inbox")) && (
+                  <span className="support-count">
+                    {assignedRequests.filter((request) => isUnreadNotification(request, "inbox")).length}
+                  </span>
+                )}
+                <span className="notification-toggle-icon" aria-hidden="true">{assignedExpanded ? "−" : "+"}</span>
+              </button>
+              <button
+                type="button"
+                className="notification-mark-all"
+                disabled={!assignedRequests.some((request) => isUnreadNotification(request, "inbox"))}
+                onClick={() => handleMarkAllNotificationsRead("inbox")}
+              >
+                {t("Mark all as read")}
+              </button>
+            </header>
+            {assignedExpanded && <div id="assigned-support-notifications" className="notification-content">
+            <div className="notification-filters" role="tablist" aria-label={t("Assigned request filters")}>
+              {[
+                { value: "all", label: "All" },
+                { value: "read", label: "Read" },
+                { value: "unread", label: "Unread" },
+              ].map(({ value, label }) => (
                 <button
-                  onClick={() => setShowRequestsList(!showRequestsList)}
-                  style={styles.supportButton}
+                  type="button"
+                  key={value}
+                  role="tab"
+                  aria-selected={assignedFilter === value}
+                  className={assignedFilter === value ? "notification-filter active" : "notification-filter"}
+                  onClick={() => setAssignedFilter(value)}
                 >
-                  📧 {t("Support Requests")}
-                  {supportRequests.length > 0 && (
-                    <span style={styles.badge}>{supportRequests.length}</span>
-                  )}
+                  {t(label)}
                 </button>
-
-          {showRequestsList && (
-            <div style={styles.requestsPanel}>
-              <h3 style={styles.panelTitle}>{t("Support Requests")}</h3>
-              
-              {supportRequests.length === 0 ? (
-                <p style={styles.emptyMessage}>{t("No pending requests")}</p>
-              ) : (
-                 supportRequests.map(request => (
-                  <div key={request._id} style={styles.requestCard}>
-                    <div style={styles.requestHeader}>
-                      <strong style={{ color: "#1e40af" }}>
-                        {request.supportUserId?.name || request.senderEmail}
-                      </strong>
-                      <span style={styles.timestamp}>
-                        {new Date(request.createdAt).toLocaleDateString()}
-                      </span>
-                    </div>
-
-                    <p style={styles.requestEmail}>
-                      <strong>{t("Email:")}</strong> {request.senderEmail}
-                    </p>
-
-                    <p style={styles.requestQuestion}>
-                      <strong>{t("Question:")}</strong> {request.question}
-                    </p>
-                     {selectedRequestId === request._id ? (
-                      <div style={styles.responseForm}>
-                        <textarea
-                          value={responseText}
-                          onChange={(e) => setResponseText(e.target.value)}
-                          placeholder={t("Type your response here...")}
-                          style={styles.responseTextarea}
-                        />
-                        <div style={styles.responseActions}>
-                          <button
-                            onClick={() => handleSendResponse(request._id)}
-                            style={styles.sendBtn}
-                          >
-                            {t("Send")} ✓
-                          </button>
-                          <button
-                            onClick={() => {
-                              setSelectedRequestId(null);
-                              setResponseText("");
-                            }}
-                            style={styles.cancelBtn}
-                          >
-                            {t("Cancel")} ✕
-                          </button>
-                                  </div>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => setSelectedRequestId(request._id)}
-                        style={styles.replyBtn}
-                      >
-                        {t("Reply")} →
+              ))}
+            </div>
+            {visibleAssignedRequests.length === 0 ? (
+              <p className="notification-empty">{t("No notifications")}</p>
+            ) : visibleAssignedRequests.map((request) => {
+              const sender = request.senderEmployeeId || {};
+              const senderName = `${sender.firstName || ""} ${sender.lastName || ""}`.trim() || sender.memberId || t("Employee");
+              const isUnread = isUnreadNotification(request, "inbox");
+              return (
+                <article className={`support-request-card ${isUnread ? "notification-unread" : "notification-read"}`} key={request._id}>
+                  <p className="notification-sender">
+                    <strong>{senderName}</strong> · {t(sender.role || "member")}
+                    {isUnread && <span className="notification-unread-label">{t("Unread")}</span>}
+                  </p>
+                  <p>{request.question}</p>
+                  {request.status === "pending" ? (
+                    <>
+                      <textarea
+                        aria-label={t("Response")}
+                        placeholder={t("Type your response here...")}
+                        value={responseDrafts[request._id] || ""}
+                        onChange={(event) => setResponseDrafts((current) => ({ ...current, [request._id]: event.target.value }))}
+                      />
+                      <button type="button" className="support-primary-btn" onClick={() => handleSendEmployeeSupportResponse(request._id)}>
+                        {t("Send response")}
                       </button>
-                    )}
-                  </div>
-                ))
-              )}
+                    </>
+                  ) : <p><strong>{t("Response:")}</strong> {request.response}</p>}
+                </article>
+              );
+            })}
+            </div>}
+          </div>
+          <div className="support-activity-card">
+            <header className="notification-header">
+              <button
+                type="button"
+                className="notification-toggle"
+                aria-expanded={ownExpanded}
+                aria-controls="your-support-notifications"
+                onClick={() => setOwnExpanded((expanded) => !expanded)}
+              >
+                <span className="notification-toggle-title" role="heading" aria-level="2">{t("Your support requests")}</span>
+                {ownRequests.some((request) => isUnreadNotification(request, "sent")) && (
+                  <span className="support-count">
+                    {ownRequests.filter((request) => isUnreadNotification(request, "sent")).length}
+                  </span>
+                )}
+                <span className="notification-toggle-icon" aria-hidden="true">{ownExpanded ? "−" : "+"}</span>
+              </button>
+              <button
+                type="button"
+                className="notification-mark-all"
+                disabled={!ownRequests.some((request) => isUnreadNotification(request, "sent"))}
+                onClick={() => handleMarkAllNotificationsRead("sent")}
+              >
+                {t("Mark all as read")}
+              </button>
+            </header>
+            {ownExpanded && <div id="your-support-notifications" className="notification-content">
+            <div className="notification-filters" role="tablist" aria-label={t("Your request filters")}>
+              {[
+                { value: "all", label: "All" },
+                { value: "read", label: "Read" },
+                { value: "unread", label: "Unread" },
+              ].map(({ value, label }) => (
+                <button
+                  type="button"
+                  key={value}
+                  role="tab"
+                  aria-selected={ownFilter === value}
+                  className={ownFilter === value ? "notification-filter active" : "notification-filter"}
+                  onClick={() => setOwnFilter(value)}
+                >
+                  {t(label)}
+                </button>
+              ))}
             </div>
-          )}
+            {visibleOwnRequests.length === 0 ? (
+              <p className="notification-empty">{t("No notifications")}</p>
+            ) : visibleOwnRequests.map((request) => {
+              const recipient = request.recipientEmployeeId || {};
+              const recipientName = `${recipient.firstName || ""} ${recipient.lastName || ""}`.trim() || recipient.memberId || t("Employee");
+              const isUnread = isUnreadNotification(request, "sent");
+              return (
+                <article className={`support-request-card ${isUnread ? "notification-unread" : "notification-read"}`} key={request._id}>
+                  <p className="notification-sender">
+                    <strong>{recipientName}</strong> · {t(recipient.role || "member")}
+                    {isUnread && <span className="notification-unread-label">{t("Unread")}</span>}
+                  </p>
+                  <p>{request.question}</p>
+                  <p className="support-request-status">{t(request.status)}</p>
+                  {request.response && <p><strong>{t("Response:")}</strong> {request.response}</p>}
+                </article>
+              );
+            })}
+            </div>}
+          </div>
         </div>
-      )}
-
- {/* USER RESPONSE NOTIFICATIONS PANEL */}
-      {!isAdmin && (
-        <div style={styles.notificationBadge}>
-          <button
-            onClick={() => setShowResponsesList(!showResponsesList)}
-            style={styles.supportButton}
-          >
-            💬 {t("Responses")}
-            {supportResponses.length > 0 && (
-              <span style={styles.badge}>{supportResponses.length}</span>
-            )}
-          </button>
-
-          {showResponsesList && (
-            <div style={styles.responsesPanel}>
-              <h3 style={styles.panelTitle}>{t("Your Responses")}</h3>
-              
-              {supportResponses.length === 0 ? (
-                <p style={styles.emptyMessage}>{t("No responses yet")}</p>
-              ) : (
-                 supportResponses.map(resp => (
-                  <div key={resp._id} style={styles.responseCard}>
-                    <div style={styles.responseHeader}>
-                      <strong style={{ color: "#059669" }}>{t("Response Received")}</strong>
-                      <span style={styles.timestamp}>
-                        {new Date(resp.createdAt).toLocaleDateString()}
-                      </span>
-                    </div>
-
-                    <p style={styles.originalQuestion}>
-                      <strong>{t("Your Question:")}</strong> {resp.originalQuestion}
-                    </p>
-
-                    <p style={styles.responseMessage}>
-                      <strong>{t("Response:")}</strong> {resp.response}
-                    </p>
-
-                    <button
-                      onClick={() => handleMarkResponseRead(resp._id)}
-                      style={styles.markReadBtn}
-                    >
-                      {t("Mark as Read")} ✓
-                    </button>
-                  </div>
-                      ))
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-{unreadRequestsCount > 0 && (
-  <span style={styles.badge}>{unreadRequestsCount}</span>
-)}
-
-{unreadResponsesCount > 0 && (
-  <span style={styles.badge}>{unreadResponsesCount}</span>
-)}
+      </section>
 
       {/* HERO SECTION */}
       <section className="help-hero">
@@ -770,110 +560,47 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
         <FaTimes />
       </button>
 
-      {!supportUser ? (
-        <>
-          <h2>
-            {supportMode === "login"
-              ? t("Support Login")
-                : t("Create Support Account")}
-          </h2>
+      <h2>{t("Contact Technical Support")}</h2>
+      <p className="support-modal-description">
+        {t("Choose an employee. Their role will be filled in automatically.")}
+      </p>
+      <form onSubmit={handleSendEmployeeSupportRequest}>
+        <label htmlFor="support-recipient">{t("Select employee")}</label>
+        <select
+          id="support-recipient"
+          value={recipientEmployeeId}
+          onChange={(event) => setRecipientEmployeeId(event.target.value)}
+          required
+        >
+          <option value="" disabled>{t("Select employee")}</option>
+          {employees.map((employee) => {
+            const name = `${employee.firstName || ""} ${employee.lastName || ""}`.trim();
+            return (
+              <option key={employee._id} value={employee._id}>
+                {name || employee.memberId} ({employee.memberId})
+              </option>
+            );
+          })}
+        </select>
 
-          <p className="support-modal-description">
-            {t("Use a support account to contact the technical support team.")}
-          </p>
+        <label htmlFor="support-role">{t("Role")}</label>
+        <input id="support-role" value={selectedEmployee?.role ? t(selectedEmployee.role) : ""} readOnly />
 
-          <form onSubmit={handleSupportAuth}>
-            {supportMode === "register" && (
-              <input
-                name="name"
-                placeholder={t("Full name")}
-                value={supportForm.name}
-                onChange={handleSupportChange}
-                required
-              />
-            )}
-
-            <input
-              type="email"
-              name="email"
-              placeholder={t("Email address")}
-              value={supportForm.email}
-              onChange={handleSupportChange}
-              required
-            />
-
-            <input
-              type="password"
-              name="password"
-              placeholder={t("Password")}
-              value={supportForm.password}
-              onChange={handleSupportChange}
-              required
-            />
-
-            <button type="submit" className="support-primary-btn">
-              {supportMode === "login" ? t("Login") : t("Create Account")}
-            </button>
-          </form>
-
-          <button
-            type="button"
-            className="google-support-btn"
-            onClick={handleGoogleLogin}
-          >
-            <FaGoogle /> {t("Continue with Google")}
-          </button>
-
-          <button
-            type="button"
-            className="support-switch-btn"
-            onClick={() =>
-              setSupportMode((mode) =>
-                mode === "login" ? "register" : "login"
-              )
-            }
-          >
-            {supportMode === "login"
-              ? t("Create a support account")
-              : t("Already have an account? Login")}
-          </button>
-        </>
-      ) : (
-        <>
-          <h2>{t("Contact Technical Support")}</h2>
-
-          <form onSubmit={handleSendSupportRequest}>
-           <label>{t("Recipient email")}</label>
-            <input
-              type="email"
-              name="recipientEmail"
-              placeholder={t("Enter support team email")}
-              value={supportForm.recipientEmail}
-              onChange={handleSupportChange}
-              required
-            />
-
-            <label>{t("Your question")}</label>
-            <textarea
-              name="question"
-              placeholder={t("Describe your question or problem...")}
-              value={supportForm.question}
-              onChange={handleSupportChange}
-              rows="6"
-              required
-            />
-
-            <button
-              type="submit"
-              className="support-primary-btn"
-              disabled={sendingRequest}
-            >
-              <FaPaperPlane />
-              {sendingRequest ? t("Sending...") : t("Send Request")}
-            </button>
-          </form>
-        </>
-      )}
+        <label htmlFor="support-question">{t("Your question")}</label>
+        <textarea
+          id="support-question"
+          placeholder={t("Describe your question or problem...")}
+          value={supportQuestion}
+          onChange={(event) => setSupportQuestion(event.target.value)}
+          rows="6"
+          required
+        />
+        {supportError && <p role="alert" className="support-error">{supportError}</p>}
+        <button type="submit" className="support-primary-btn" disabled={sendingRequest}>
+          <FaPaperPlane />
+          {sendingRequest ? t("Sending...") : t("Send Request")}
+        </button>
+      </form>
     </div>
   </div>
 )}
@@ -929,7 +656,13 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
   gap: 12px;
 }
 
+.support-modal label {
+  color: #202a3b;
+  font-weight: 700;
+}
+
 .support-modal input,
+.support-modal select,
 .support-modal textarea {
   width: 100%;
   padding: 12px;
@@ -941,8 +674,233 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
 }
 
 .support-modal input:focus,
+.support-modal select:focus,
 .support-modal textarea:focus {
   border-color: #5865f2;
+}
+
+.support-activity {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 30px 0;
+}
+
+.support-activity-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.support-activity-card,
+.support-request-card {
+  border: 1px solid #edf0f7;
+  border-radius: 12px;
+  background: #fff;
+  padding: 18px;
+  box-shadow: 0 5px 16px rgba(30, 40, 90, 0.06);
+}
+
+.support-activity-card h2 {
+  margin: 0;
+  color: #243248;
+  font-size: 15px;
+}
+
+.notification-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0 14px;
+  border-bottom: 1px solid #e6e9ef;
+}
+
+.notification-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border: 1px solid #e2ecea;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fbff 0%, #eef7f4 100%);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(34, 74, 88, 0.06);
+  transition: background 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.notification-toggle:hover {
+  border-color: #b7d9d2;
+  background: linear-gradient(135deg, #f2f8ff 0%, #e4f3ef 100%);
+  box-shadow: 0 7px 16px rgba(34, 74, 88, 0.12);
+  transform: translateY(-1px);
+}
+
+.notification-toggle:focus-visible {
+  outline: 3px solid rgba(63, 75, 231, 0.28);
+  outline-offset: 2px;
+}
+
+.notification-toggle[aria-expanded="true"] {
+  border-color: #a9d2ca;
+  background: linear-gradient(135deg, #f4f8ff 0%, #e5f4ef 100%);
+}
+
+.notification-toggle-title {
+  flex: 1;
+  color: #243248;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.notification-toggle-icon {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #dcefeb;
+  color: #176b5b;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+  transition: transform 160ms ease;
+}
+
+.notification-content {
+  padding-top: 2px;
+}
+
+.notification-mark-all {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.notification-mark-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notification-filters {
+  display: flex;
+  gap: 4px;
+  padding: 12px 0;
+}
+
+.notification-filter {
+  min-width: 62px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: #e8f5f2;
+  color: #263648;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.notification-filter.active {
+  background: #cbe8e2;
+  font-weight: 700;
+}
+
+.notification-empty {
+  margin: 4px 0 0;
+  padding: 8px 0;
+  color: #344256;
+  text-align: center;
+  font-size: 13px;
+}
+
+.support-request-card + .support-request-card {
+  margin-top: 12px;
+}
+
+.support-request-card p {
+  overflow-wrap: anywhere;
+}
+
+.support-request-card.notification-unread {
+  border-color: #c8e7e1;
+  background: #f7fbfa;
+}
+
+.notification-sender {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notification-unread-label {
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: #dcefeb;
+  color: #176b5b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.support-request-card textarea {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid #d9ddec;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.support-request-status {
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.support-count {
+  display: inline-flex;
+  min-width: 24px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 7px;
+  background: #e11d48;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.support-message {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+
+.support-error {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.support-success {
+  color: #047857;
+  background: #ecfdf5;
+}
+
+.support-primary-btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 
 .support-modal-close {
@@ -993,6 +951,15 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
   .support-modal {
     padding: 22px;
   }
+
+  .support-activity {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .support-activity-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
         .help-page-container {
@@ -1001,6 +968,104 @@ const userRole = localStorage.getItem("userRole")?.toLowerCase();
           min-height: 100vh;
           overflow-x: hidden;
           transition: margin-left 0.3s ease, width 0.3s ease;
+        }
+
+        .help-page-container.dark {
+          color: #f1f5f9;
+        }
+
+        .help-page-container.dark .support-activity-card,
+        .help-page-container.dark .support-request-card,
+        .help-page-container.dark .help-card,
+        .help-page-container.dark .faq-item,
+        .help-page-container.dark .no-results,
+        .help-page-container.dark .support-modal,
+        .help-page-container.dark .search-box {
+          background: #1e293b;
+          border-color: #475569;
+          color: #f1f5f9;
+        }
+
+        .help-page-container.dark :is(.support-activity-card h2, .notification-toggle-title, .notification-empty, .support-request-card p, .support-contact, .help-intro h2, .help-intro p, .help-card h3, .card-description, .card-list, .faq-item, .faq-item span, .support-modal label, .no-results) {
+          color: #f1f5f9;
+        }
+
+        .help-page-container.dark .notification-header {
+          border-color: #475569;
+        }
+
+        .help-page-container.dark .notification-toggle {
+          border-color: #475569;
+          background: linear-gradient(135deg, #273449 0%, #243b3b 100%);
+        }
+
+        .help-page-container.dark .notification-toggle:hover,
+        .help-page-container.dark .notification-toggle[aria-expanded="true"] {
+          border-color: #5b8c81;
+          background: linear-gradient(135deg, #2d3b52 0%, #294844 100%);
+        }
+
+        .help-page-container.dark .notification-toggle-title,
+        .help-page-container.dark .notification-mark-all,
+        .help-page-container.dark .notification-filter,
+        .help-page-container.dark .support-request-card,
+        .help-page-container.dark .faq-item {
+          color: #e2e8f0;
+        }
+
+        .help-page-container.dark .notification-filter {
+          background: #334155;
+        }
+
+        .help-page-container.dark .notification-filter.active {
+          background: #176b5b;
+          color: #ffffff;
+        }
+
+        .help-page-container.dark .notification-unread-label {
+          background: #28564e;
+          color: #d1fae5;
+        }
+
+        .help-page-container.dark .support-request-card.notification-unread {
+          background: #223b3b;
+          border-color: #3d746b;
+        }
+
+        .help-page-container.dark .faq-item strong,
+        .help-page-container.dark .support-modal h2 {
+          color: #a5b4fc;
+        }
+
+        .help-page-container.dark .help-card-icon {
+          background: #303b63;
+          color: #c7d2fe;
+        }
+
+        .help-page-container.dark .support-modal input,
+        .help-page-container.dark .support-modal select,
+        .help-page-container.dark .support-modal textarea,
+        .help-page-container.dark .support-request-card textarea {
+          background: #273449;
+          border-color: #526179;
+          color: #f1f5f9;
+        }
+
+        .help-page-container.dark .search-box input {
+          color: #f1f5f9;
+        }
+
+        .help-page-container.dark .search-box input::placeholder,
+        .help-page-container.dark .support-modal input::placeholder,
+        .help-page-container.dark .support-modal textarea::placeholder,
+        .help-page-container.dark .support-request-card textarea::placeholder {
+          color: #cbd5e1;
+          opacity: 1;
+        }
+
+        .help-page-container.dark .status-badge {
+          background: #234b36;
+          color: #bbf7d0;
         }
 
         .help-hero {

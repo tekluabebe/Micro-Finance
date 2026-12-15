@@ -84,7 +84,7 @@ export default function SettingsPage() {
     setSettingsStatus("");
     try {
       await API.put("/settings/preferences", { [key]: value });
-      onSuccess();
+      onSuccess?.();
       setSettingsStatus("Preference saved and synchronized.");
     } catch (err) {
       setSettingsError(err.response?.data?.message || "Could not save this preference.");
@@ -488,9 +488,11 @@ export default function SettingsPage() {
 
             <select
               value={language}
-              onChange={(e) =>
-                updatePreference("language", e.target.value, () => setLanguage(e.target.value))
-              }
+              onChange={(e) => {
+                const nextLanguage = e.target.value;
+                setLanguage(nextLanguage);
+                updatePreference("language", nextLanguage);
+              }}
             >
 
               <option value="English">

@@ -660,6 +660,227 @@ const SupportResponse = mongoose.model(
   supportResponseSchema
 );
 
+const employeeHelpRequestSchema = new mongoose.Schema({
+  senderEmployeeId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Employee",
+    required: true,
+    index: true,
+  },
+  recipientEmployeeId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "Employee",
+    required: true,
+    index: true,
+  },
+  question: { type: String, required: true, trim: true },
+  response: { type: String, default: "" },
+  recipientReadAt: { type: Date, default: null },
+  senderReadAt: { type: Date, default: Date.now },
+  status: {
+    type: String,
+    enum: ["pending", "responded"],
+    default: "pending",
+    index: true,
+  },
+}, { timestamps: true });
+
+const EmployeeHelpRequest = mongoose.model(
+  "EmployeeHelpRequest",
+  employeeHelpRequestSchema
+);
+
+app.get("/api/help/employees", requireSystemAccount(), async (req, res) => {
+  try {
+    const employees = await Employee.find({
+      _id: { $ne: req.systemAccount.id },
+    })
+      .select("firstName lastName memberId role")
+      .sort({ firstName: 1, lastName: 1 });
+    res.json(employees);
+  } catch (err) {
+    console.error("Help employee lookup failed:", err);
+    res.status(500).json({ message: "Unable to load employees for support." });
+  }
+});
+
+app.get("/api/help/requests/inbox/count", requireSystemAccount(), async (req, res) => {
+  try {
+    const [incomingCount, responseCount] = await Promise.all([
+      EmployeeHelpRequest.countDocuments({
+        recipientEmployeeId: req.systemAccount.id,
+        recipientReadAt: null,
+      }),
+      EmployeeHelpRequest.countDocuments({
+        senderEmployeeId: req.systemAccount.id,
+        senderReadAt: null,
+        status: "responded",
+      }),
+    ]);
+    const count = incomingCount + responseCount;
+    res.json({ count });
+  } catch (err) {
+    console.error("Help request count failed:", err);
+    res.status(500).json({ message: "Unable to load support notifications." });
+  }
+});
+
+app.get("/api/help/requests/inbox", requireSystemAccount(), async (req, res) => {
+  try {
+    const requests = await EmployeeHelpRequest.find({
+      recipientEmployeeId: req.systemAccount.id,
+    })
+      .populate("senderEmployeeId", "firstName lastName memberId role")
+      .sort({ createdAt: -1 });
+    res.json(requests);
+  } catch (err) {
+    console.error("Help request inbox lookup failed:", err);
+    res.status(500).json({ message: "Unable to load support requests." });
+  }
+});
+
+app.put("/api/help/requests/read-all", requireSystemAccount(), async (req, res) => {
+  try {
+    const now = new Date();
+    const box = req.body.box;
+    let result;
+    if (box === "inbox") {
+      result = await EmployeeHelpRequest.updateMany(
+        { recipientEmployeeId: req.systemAccount.id, recipientReadAt: null },
+        { $set: { recipientReadAt: now } },
+      );
+    } else if (box === "sent") {
+      result = await EmployeeHelpRequest.updateMany(
+        {
+          senderEmployeeId: req.systemAccount.id,
+          senderReadAt: null,
+          status: "responded",
+        },
+        { $set: { senderReadAt: now } },
+      );
+    } else {
+      return res.status(400).json({ message: "Select a valid support notification list." });
+    }
+
+    res.json({ modifiedCount: result.modifiedCount });
+  } catch (err) {
+    console.error("Mark all support notifications read failed:", err);
+    res.status(500).json({ message: "Unable to mark support notifications as read." });
+  }
+});
+
+app.put("/api/help/requests/:id/read", requireSystemAccount(), async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: "Support request not found." });
+    }
+
+    const request = await EmployeeHelpRequest.findOne({
+      _id: req.params.id,
+      $or: [
+        { recipientEmployeeId: req.systemAccount.id },
+        { senderEmployeeId: req.systemAccount.id },
+      ],
+    });
+    if (!request) {
+      return res.status(404).json({ message: "Support request not found." });
+    }
+
+    if (String(request.recipientEmployeeId) === String(req.systemAccount.id)) {
+      request.recipientReadAt = new Date();
+    } else if (request.status === "responded") {
+      request.senderReadAt = new Date();
+    }
+    await request.save();
+    res.json(request);
+  } catch (err) {
+    console.error("Mark support notification read failed:", err);
+    res.status(500).json({ message: "Unable to mark support notification as read." });
+  }
+});
+
+app.get("/api/help/requests/sent", requireSystemAccount(), async (req, res) => {
+  try {
+    const requests = await EmployeeHelpRequest.find({
+      senderEmployeeId: req.systemAccount.id,
+    })
+      .populate("recipientEmployeeId", "firstName lastName memberId role")
+      .sort({ createdAt: -1 });
+    res.json(requests);
+  } catch (err) {
+    console.error("Sent help request lookup failed:", err);
+    res.status(500).json({ message: "Unable to load your support requests." });
+  }
+});
+
+app.post("/api/help/requests", requireSystemAccount(), async (req, res) => {
+  try {
+    const recipientEmployeeId = String(req.body.recipientEmployeeId || "").trim();
+    const question = String(req.body.question || "").trim();
+    if (!mongoose.isValidObjectId(recipientEmployeeId) || !question) {
+      return res.status(400).json({ message: "Select an employee and enter your question." });
+    }
+
+    if (recipientEmployeeId === String(req.systemAccount.id)) {
+      return res.status(400).json({ message: "Choose another employee to receive your request." });
+    }
+
+    const [sender, recipient] = await Promise.all([
+      Employee.findById(req.systemAccount.id).select("_id"),
+      Employee.findById(recipientEmployeeId).select("_id"),
+    ]);
+    if (!sender || !recipient) {
+      return res.status(400).json({ message: "The selected employee is no longer available." });
+    }
+
+    const request = await EmployeeHelpRequest.create({
+      senderEmployeeId: sender._id,
+      recipientEmployeeId: recipient._id,
+      question,
+    });
+    res.status(201).json(request);
+  } catch (err) {
+    console.error("Help request creation failed:", err);
+    res.status(500).json({ message: "Unable to send the support request." });
+  }
+});
+
+app.post("/api/help/requests/:id/respond", requireSystemAccount(), async (req, res) => {
+  try {
+    const response = String(req.body.response || "").trim();
+    if (!response) {
+      return res.status(400).json({ message: "Enter a response before sending." });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ message: "Support request not found or already answered." });
+    }
+
+    const request = await EmployeeHelpRequest.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        recipientEmployeeId: req.systemAccount.id,
+        status: "pending",
+      },
+      {
+        $set: {
+          response,
+          status: "responded",
+          recipientReadAt: new Date(),
+          senderReadAt: null,
+        },
+      },
+      { new: true, runValidators: true },
+    );
+    if (!request) {
+      return res.status(404).json({ message: "Support request not found or already answered." });
+    }
+    res.json(request);
+  } catch (err) {
+    console.error("Help request response failed:", err);
+    res.status(500).json({ message: "Unable to send the support response." });
+  }
+});
+
 // ==========================================
 // GET ALL SUPPORT REQUESTS (For Admin)
 // ==========================================

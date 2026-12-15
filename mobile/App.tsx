@@ -44,21 +44,26 @@ type LoginResponse = {
   user: User;
 };
 
-type SupportAccount = { id: string; name?: string; email: string };
+type HelpEmployee = {
+  _id: string;
+  memberId: string;
+  firstName?: string;
+  lastName?: string;
+  role: string;
+};
 type ExternalGuarantor = { fullName: string; phone: string; digitalId: string };
-type SupportRequest = {
+type EmployeeHelpRequest = {
   _id: string;
-  supportUserId?: SupportAccount | string;
-  senderEmail: string;
-  recipientEmail: string;
+  senderEmployeeId?: HelpEmployee | string;
+  recipientEmployeeId?: HelpEmployee | string;
   question: string;
+  response?: string;
+  recipientReadAt?: string | null;
+  senderReadAt?: string | null;
   status: string;
+  createdAt: string;
 };
-type SupportResponse = {
-  _id: string;
-  originalQuestion: string;
-  response: string;
-};
+type SupportNotificationFilter = 'All' | 'Read' | 'Unread';
 type ActivityLogEntry = {
   _id: string;
   actorMemberId?: string;
@@ -317,16 +322,16 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
   const [expenseRows, setExpenseRows] = useState(defaultExpenseRows);
   const [incomeExpenseStatus, setIncomeExpenseStatus] = useState('');
   const [helpSearch, setHelpSearch] = useState('');
-  const [supportToken, setSupportToken] = useState('');
-  const [supportUser, setSupportUser] = useState<SupportAccount | null>(null);
-  const [supportMode, setSupportMode] = useState<'login' | 'register'>('login');
-  const [supportName, setSupportName] = useState('');
-  const [supportEmail, setSupportEmail] = useState('');
-  const [supportPassword, setSupportPassword] = useState('');
-  const [supportRecipientEmail, setSupportRecipientEmail] = useState('');
+  const [supportEmployees, setSupportEmployees] = useState<HelpEmployee[]>([]);
+  const [supportRecipientEmployeeId, setSupportRecipientEmployeeId] = useState('');
   const [supportQuestion, setSupportQuestion] = useState('');
-  const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
-  const [supportResponses, setSupportResponses] = useState<SupportResponse[]>([]);
+  const [supportRequests, setSupportRequests] = useState<EmployeeHelpRequest[]>([]);
+  const [sentSupportRequests, setSentSupportRequests] = useState<EmployeeHelpRequest[]>([]);
+  const [supportRequestCount, setSupportRequestCount] = useState(0);
+  const [assignedRequestFilter, setAssignedRequestFilter] = useState<SupportNotificationFilter>('All');
+  const [sentRequestFilter, setSentRequestFilter] = useState<SupportNotificationFilter>('All');
+  const [assignedRequestsExpanded, setAssignedRequestsExpanded] = useState(false);
+  const [sentRequestsExpanded, setSentRequestsExpanded] = useState(false);
   const [supportReplyDrafts, setSupportReplyDrafts] = useState<Record<string, string>>({});
   const [isLoadingPage, setIsLoadingPage] = useState(false);
   const [savedLanguage, setSavedLanguage] = useState('English');
@@ -389,44 +394,62 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
   }, []);
 
   useEffect(() => {
-    Promise.all([
-      SecureStore.getItemAsync('microfinance-support-token'),
-      SecureStore.getItemAsync('microfinance-support-user'),
-    ])
-      .then(([savedToken, savedUser]) => {
-        if (savedToken && savedUser) {
-          setSupportToken(savedToken);
-          setSupportUser(JSON.parse(savedUser) as SupportAccount);
-        }
-      })
-      .catch((storageError: unknown) => {
-        console.error('Could not restore support session:', storageError);
-        setActionError('Could not restore the saved support session.');
-      });
-  }, []);
+    if (!token) {
+      setSupportRequestCount(0);
+      return;
+    }
 
-  useEffect(() => {
-    if (activeSection !== 'Help' || !user) return;
     let active = true;
-    const request = user.role.toLowerCase() === 'admin'
-      ? apiRequest<SupportRequest[]>('/support/requests/admin/all', { token: token || undefined })
-      : supportUser
-        ? apiRequest<SupportResponse[]>(`/support/responses/${supportUser.id}`)
-        : Promise.resolve([]);
-    request
-      .then((items) => {
-        if (!active) return;
-        if (user.role.toLowerCase() === 'admin') setSupportRequests(items as SupportRequest[]);
-        else setSupportResponses(items as SupportResponse[]);
-      })
-      .catch((loadError: unknown) => {
-        if (!active) return;
-        setPageError(loadError instanceof Error ? loadError.message : 'Could not load support messages.');
-      });
+    const loadSupportRequestCount = () => {
+      apiRequest<{ count: number }>('/help/requests/inbox/count', { token })
+        .then(({ count }) => {
+          if (active) setSupportRequestCount(Number(count) || 0);
+        })
+        .catch((loadError: unknown) => {
+          if (!active) return;
+          console.error('Could not load support request notifications:', loadError);
+          setActionError(loadError instanceof Error
+            ? loadError.message
+            : 'Could not load support request notifications.');
+        });
+    };
+
+    loadSupportRequestCount();
+    const intervalId = setInterval(loadSupportRequestCount, 30000);
     return () => {
       active = false;
+      clearInterval(intervalId);
     };
-  }, [activeSection, user, supportUser, token, refreshKey]);
+  }, [token]);
+
+  useEffect(() => {
+    if (activeSection !== 'Help' || !token) return;
+    let active = true;
+    const loadSupportMessages = () => {
+      Promise.all([
+        apiRequest<HelpEmployee[]>('/help/employees', { token }),
+        apiRequest<EmployeeHelpRequest[]>('/help/requests/inbox', { token }),
+        apiRequest<EmployeeHelpRequest[]>('/help/requests/sent', { token }),
+      ])
+        .then(([employees, requests, sentRequests]) => {
+          if (!active) return;
+          setSupportEmployees(employees);
+          setSupportRequests(requests);
+          setSentSupportRequests(sentRequests);
+          setPageError('');
+        })
+        .catch((loadError: unknown) => {
+          if (!active) return;
+          setPageError(loadError instanceof Error ? loadError.message : 'Could not load support messages.');
+        });
+    };
+    loadSupportMessages();
+    const intervalId = setInterval(loadSupportMessages, 30000);
+    return () => {
+      active = false;
+      clearInterval(intervalId);
+    };
+  }, [activeSection, token, refreshKey]);
 
   useEffect(() => {
     if (!token) {
@@ -1455,56 +1478,22 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
     }
   };
 
-  const authenticateSupport = async () => {
-    setPageError('');
-    if (!supportEmail.trim() || !supportPassword || (supportMode === 'register' && !supportName.trim())) {
-      setPageError('Enter the required support account details.');
-      return;
-    }
-    try {
-      const result = await apiRequest<{ token: string; user: SupportAccount }>(
-        `/support/auth/${supportMode}`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            name: supportName.trim(),
-            email: supportEmail.trim(),
-            password: supportPassword,
-          }),
-        },
-      );
-      await Promise.all([
-        SecureStore.setItemAsync('microfinance-support-token', result.token),
-        SecureStore.setItemAsync('microfinance-support-user', JSON.stringify(result.user)),
-      ]);
-      setSupportToken(result.token);
-      setSupportUser(result.user);
-      setSupportPassword('');
-      setPageError('');
-    } catch (authError: unknown) {
-      setPageError(authError instanceof Error ? authError.message : 'Support sign-in failed.');
-    }
-  };
-
   const sendSupportRequest = async () => {
-    if (!supportToken) {
-      setPageError('Sign in to your support account first.');
-      return;
-    }
-    if (!supportRecipientEmail.trim() || !supportQuestion.trim()) {
-      setPageError('Enter the support recipient email and your question.');
+    if (!token || !supportRecipientEmployeeId || !supportQuestion.trim()) {
+      setPageError('Select an employee and enter your question.');
       return;
     }
     try {
-      await apiRequest('/support/requests', {
-        token: supportToken,
+      await apiRequest('/help/requests', {
+        token,
         method: 'POST',
         body: JSON.stringify({
-          recipientEmail: supportRecipientEmail.trim(),
+          recipientEmployeeId: supportRecipientEmployeeId,
           question: supportQuestion.trim(),
         }),
       });
       setSupportQuestion('');
+      setSupportRecipientEmployeeId('');
       setPageError('');
       setActionError('');
       setRefreshKey((current) => current + 1);
@@ -1520,10 +1509,10 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
       return;
     }
     try {
-      await apiRequest('/support/responses', {
+      await apiRequest(`/help/requests/${requestId}/respond`, {
         token: token || undefined,
         method: 'POST',
-        body: JSON.stringify({ supportRequestId: requestId, response }),
+        body: JSON.stringify({ response }),
       });
       setSupportReplyDrafts((current) => ({ ...current, [requestId]: '' }));
       setRefreshKey((current) => current + 1);
@@ -1532,17 +1521,47 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
     }
   };
 
-  const markSupportResponseRead = async (responseId: string) => {
+  const markAllSupportNotificationsRead = async (box: 'inbox' | 'sent') => {
+    if (!token) return;
     try {
-      await apiRequest(`/support/responses/${responseId}/read`, {
+      await apiRequest('/help/requests/read-all', {
+        token,
         method: 'PUT',
-        body: JSON.stringify({}),
+        body: JSON.stringify({ box }),
       });
+      setPageError('');
       setRefreshKey((current) => current + 1);
     } catch (readError: unknown) {
-      setPageError(readError instanceof Error ? readError.message : 'Could not mark response as read.');
+      setPageError(readError instanceof Error
+        ? readError.message
+        : 'Could not mark support notifications as read.');
+      return;
     }
+
+    apiRequest<{ count: number }>('/help/requests/inbox/count', { token })
+      .then(({ count }) => setSupportRequestCount(Number(count) || 0))
+      .catch((countError: unknown) => {
+        setPageError(countError instanceof Error
+          ? countError.message
+          : 'Could not refresh support notifications.');
+      });
   };
+
+  const isUnreadSupportNotification = (request: EmployeeHelpRequest, box: 'inbox' | 'sent') =>
+    box === 'inbox'
+      ? !request.recipientReadAt
+      : request.status === 'responded' && !request.senderReadAt;
+
+  const filterSupportNotifications = (
+    requests: EmployeeHelpRequest[],
+    box: 'inbox' | 'sent',
+    filter: SupportNotificationFilter,
+  ) => requests.filter((request) =>
+    filter === 'All' ||
+    (filter === 'Unread'
+      ? isUnreadSupportNotification(request, box)
+      : !isUnreadSupportNotification(request, box))
+  );
 
   const generateReport = async () => {
     if (!token || !dashboard) return;
@@ -1796,6 +1815,19 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
     const visibleSections: readonly AppSection[] = isMemberRole
       ? memberSections
       : staffSections;
+    const selectedSupportEmployee = supportEmployees.find(
+      (employee) => employee._id === supportRecipientEmployeeId,
+    );
+    const visibleAssignedSupportRequests = filterSupportNotifications(
+      supportRequests,
+      'inbox',
+      assignedRequestFilter,
+    );
+    const visibleSentSupportRequests = filterSupportNotifications(
+      sentSupportRequests,
+      'sent',
+      sentRequestFilter,
+    );
     const primarySections: AppSection[] = isMemberRole
       ? ['Overview', 'Loans', 'Withdrawals', 'Reports', 'Profile']
       : ['Overview', 'Members', 'Savings', 'Loans', 'Profile'];
@@ -2863,93 +2895,191 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     <EmptyState message="No help topics match your search." />
                   )}
                   {pageError ? <Text style={styles.errorText}>{pageError}</Text> : null}
-                  {user.role.toLowerCase() === 'admin' ? (
-                    <>
-                      <Text style={styles.listHeading}>Pending support requests</Text>
-                      {supportRequests.map((request) => (
+                  <Text style={styles.listHeading}>Contact an employee</Text>
+                  <InputField
+                    label="Select employee"
+                    options={[
+                      { label: 'Select employee', value: '' },
+                      ...supportEmployees.map((employee) => {
+                        const name = `${employee.firstName || ''} ${employee.lastName || ''}`.trim();
+                        return {
+                          label: `${name || employee.memberId} (${employee.memberId})`,
+                          value: employee._id,
+                        };
+                      }),
+                    ]}
+                    value={supportRecipientEmployeeId}
+                    onChangeText={setSupportRecipientEmployeeId}
+                  />
+                  <InputField
+                    label="Role"
+                    value={selectedSupportEmployee?.role || ''}
+                    onChangeText={() => {}}
+                    disabled
+                  />
+                  <InputField
+                    label="Your question"
+                    value={supportQuestion}
+                    onChangeText={setSupportQuestion}
+                  />
+                  <ActionButton label="Send support request" onPress={() => void sendSupportRequest()} />
+
+                  <View style={[styles.notificationPanel, darkMode && styles.darkCard]}>
+                    <View style={styles.notificationHeader}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: assignedRequestsExpanded }}
+                        onPress={() => setAssignedRequestsExpanded((expanded) => !expanded)}
+                        style={({ pressed }) => [
+                          styles.notificationToggle,
+                          darkMode && styles.darkNotificationToggle,
+                          pressed && styles.notificationTogglePressed,
+                        ]}
+                      >
+                        <Text style={[styles.notificationTitle, darkMode && styles.darkText]}>
+                          Requests assigned to you
+                        </Text>
+                        {supportRequests.filter((request) => isUnreadSupportNotification(request, 'inbox')).length > 0 ? (
+                          <Text style={styles.notificationUnreadCount}>
+                            {supportRequests.filter((request) => isUnreadSupportNotification(request, 'inbox')).length}
+                          </Text>
+                        ) : null}
+                        <Text style={styles.notificationToggleIcon}>
+                          {assignedRequestsExpanded ? '−' : '+'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={!supportRequests.some((request) => isUnreadSupportNotification(request, 'inbox'))}
+                        onPress={() => void markAllSupportNotificationsRead('inbox')}
+                      >
+                        <Text style={styles.notificationMarkAll}>Mark all as read</Text>
+                      </Pressable>
+                    </View>
+                    {assignedRequestsExpanded ? (
+                      <>
+                    <View style={styles.notificationFilters}>
+                      {(['All', 'Read', 'Unread'] as const).map((filter) => (
+                        <Pressable
+                          key={filter}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: assignedRequestFilter === filter }}
+                          onPress={() => setAssignedRequestFilter(filter)}
+                          style={[
+                            styles.notificationFilter,
+                            assignedRequestFilter === filter && styles.notificationFilterSelected,
+                          ]}
+                        >
+                          <Text style={[styles.notificationFilterText, darkMode && styles.darkText]}>{filter}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                    {visibleAssignedSupportRequests.map((request) => {
+                      const sender = typeof request.senderEmployeeId === 'object'
+                        ? request.senderEmployeeId
+                        : undefined;
+                      const senderName = sender
+                        ? `${sender.firstName || ''} ${sender.lastName || ''}`.trim() || sender.memberId
+                        : 'Employee';
+                      const unread = isUnreadSupportNotification(request, 'inbox');
+                      return (
                         <RecordCard
                           key={request._id}
-                          title={request.senderEmail}
-                          subtitle={`To: ${request.recipientEmail} · ${request.status}`}
+                          title={`${senderName} · ${sender?.role || ''}${unread ? ' · Unread' : ''}`}
+                          subtitle={new Date(request.createdAt).toLocaleDateString()}
                         >
                           <Text style={styles.mutedText}>{request.question}</Text>
-                          <InputField
-                            label="Response"
-                            value={supportReplyDrafts[request._id] || ''}
-                            onChangeText={(value) => setSupportReplyDrafts((current) => ({ ...current, [request._id]: value }))}
-                          />
-                          <ActionButton label="Send response" onPress={() => void sendSupportResponse(request._id)} />
+                          {request.status === 'pending' ? (
+                            <>
+                              <InputField
+                                label="Response"
+                                value={supportReplyDrafts[request._id] || ''}
+                                onChangeText={(value) => setSupportReplyDrafts((current) => ({ ...current, [request._id]: value }))}
+                              />
+                              <ActionButton label="Send response" onPress={() => void sendSupportResponse(request._id)} />
+                            </>
+                          ) : <Text style={styles.successText}>{request.response}</Text>}
                         </RecordCard>
-                      ))}
-                      {!supportRequests.length && <EmptyState message="No pending support requests." />}
-                    </>
-                  ) : supportUser && supportToken ? (
-                    <>
-                      <Text style={styles.mutedText}>Support account: {supportUser.email}</Text>
-                      <InputField
-                        label="Support recipient email"
-                        keyboardType="default"
-                        value={supportRecipientEmail}
-                        onChangeText={setSupportRecipientEmail}
-                      />
-                      <InputField
-                        label="Your question"
-                        value={supportQuestion}
-                        onChangeText={setSupportQuestion}
-                      />
-                      <ActionButton label="Send support request" onPress={() => void sendSupportRequest()} />
-                      <ActionButton
-                        label="Sign out of support"
-                        secondary
-                        onPress={() => {
-                          Promise.all([
-                            SecureStore.deleteItemAsync('microfinance-support-token'),
-                            SecureStore.deleteItemAsync('microfinance-support-user'),
-                          ])
-                            .then(() => {
-                              setSupportToken('');
-                              setSupportUser(null);
-                              setSupportResponses([]);
-                            })
-                            .catch((storageError: unknown) => {
-                              console.error('Could not sign out of support:', storageError);
-                              setPageError('Could not sign out of the support account.');
-                            });
-                        }}
-                      />
-                      <Text style={styles.listHeading}>Support responses</Text>
-                      {supportResponses.map((response) => (
-                        <RecordCard
-                          key={response._id}
-                          title={response.originalQuestion}
-                          subtitle={response.response}
+                      );
+                    })}
+                    {!visibleAssignedSupportRequests.length && <EmptyState message="No notifications" />}
+                      </>
+                    ) : null}
+                  </View>
+
+                  <View style={[styles.notificationPanel, darkMode && styles.darkCard]}>
+                    <View style={styles.notificationHeader}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: sentRequestsExpanded }}
+                        onPress={() => setSentRequestsExpanded((expanded) => !expanded)}
+                        style={({ pressed }) => [
+                          styles.notificationToggle,
+                          darkMode && styles.darkNotificationToggle,
+                          pressed && styles.notificationTogglePressed,
+                        ]}
+                      >
+                        <Text style={[styles.notificationTitle, darkMode && styles.darkText]}>
+                          Your support requests
+                        </Text>
+                        {sentSupportRequests.filter((request) => isUnreadSupportNotification(request, 'sent')).length > 0 ? (
+                          <Text style={styles.notificationUnreadCount}>
+                            {sentSupportRequests.filter((request) => isUnreadSupportNotification(request, 'sent')).length}
+                          </Text>
+                        ) : null}
+                        <Text style={styles.notificationToggleIcon}>
+                          {sentRequestsExpanded ? '−' : '+'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={!sentSupportRequests.some((request) => isUnreadSupportNotification(request, 'sent'))}
+                        onPress={() => void markAllSupportNotificationsRead('sent')}
+                      >
+                        <Text style={styles.notificationMarkAll}>Mark all as read</Text>
+                      </Pressable>
+                    </View>
+                    {sentRequestsExpanded ? (
+                      <>
+                    <View style={styles.notificationFilters}>
+                      {(['All', 'Read', 'Unread'] as const).map((filter) => (
+                        <Pressable
+                          key={filter}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: sentRequestFilter === filter }}
+                          onPress={() => setSentRequestFilter(filter)}
+                          style={[
+                            styles.notificationFilter,
+                            sentRequestFilter === filter && styles.notificationFilterSelected,
+                          ]}
                         >
-                          <ActionButton label="Mark response read" secondary onPress={() => void markSupportResponseRead(response._id)} />
-                        </RecordCard>
+                          <Text style={[styles.notificationFilterText, darkMode && styles.darkText]}>{filter}</Text>
+                        </Pressable>
                       ))}
-                      {!supportResponses.length && <EmptyState message="No unread support responses." />}
-                    </>
-                  ) : (
-                    <>
-                      <Text style={styles.mutedText}>
-                        {supportMode === 'login' ? 'Sign in to ask a support question.' : 'Create a support account to contact the team.'}
-                      </Text>
-                      {supportMode === 'register' && (
-                        <InputField label="Name" value={supportName} onChangeText={setSupportName} />
-                      )}
-                      <InputField label="Email" value={supportEmail} onChangeText={setSupportEmail} />
-                      <InputField label="Password" secureTextEntry value={supportPassword} onChangeText={setSupportPassword} />
-                      <ActionButton
-                        label={supportMode === 'login' ? 'Sign in to support' : 'Create support account'}
-                        onPress={() => void authenticateSupport()}
-                      />
-                      <ActionButton
-                        label={supportMode === 'login' ? 'Create account instead' : 'Sign in instead'}
-                        secondary
-                        onPress={() => setSupportMode((current) => current === 'login' ? 'register' : 'login')}
-                      />
-                    </>
-                  )}
+                    </View>
+                    {visibleSentSupportRequests.map((request) => {
+                      const recipient = typeof request.recipientEmployeeId === 'object'
+                        ? request.recipientEmployeeId
+                        : undefined;
+                      const recipientName = recipient
+                        ? `${recipient.firstName || ''} ${recipient.lastName || ''}`.trim() || recipient.memberId
+                        : 'Employee';
+                      const unread = isUnreadSupportNotification(request, 'sent');
+                      return (
+                        <RecordCard
+                          key={request._id}
+                          title={`${recipientName} · ${recipient?.role || ''}${unread ? ' · Unread reply' : ''}`}
+                          subtitle={request.status}
+                        >
+                          <Text style={styles.mutedText}>{request.question}</Text>
+                          {request.response ? <Text style={styles.successText}>{request.response}</Text> : null}
+                        </RecordCard>
+                      );
+                    })}
+                    {!visibleSentSupportRequests.length && <EmptyState message="No notifications" />}
+                      </>
+                    ) : null}
+                  </View>
                 </View>
               )}
 
@@ -2963,9 +3093,8 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     options={['English', 'Amharic', 'Oromiffa', 'Tigrigna'].map((value) => ({ label: value, value }))}
                     value={savedLanguage}
                     onChangeText={(value) => {
-                      void savePreference('microfinance-mobile-language', value).then((saved) => {
-                        if (saved) setSavedLanguage(value);
-                      });
+                      setSavedLanguage(value);
+                      void savePreference('microfinance-mobile-language', value);
                     }}
                   />
                   <InputField
@@ -3073,9 +3202,14 @@ function MobileApp({ initialSection }: { initialSection: AppSection }) {
                     onPress={() => navigateTo(section)}
                     style={[styles.drawerItem, activeSection === section && styles.drawerItemSelected]}
                   >
-                    <Text style={[styles.drawerItemText, activeSection === section && styles.drawerItemTextSelected]}>
-                      {translateMobile(savedLanguage, section)}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                      <Text style={[styles.drawerItemText, activeSection === section && styles.drawerItemTextSelected]}>
+                        {translateMobile(savedLanguage, section)}
+                      </Text>
+                      {section === 'Help' && supportRequestCount > 0 ? (
+                        <Text style={styles.supportNotificationBadge}>{supportRequestCount}</Text>
+                      ) : null}
+                    </View>
                   </Pressable>
                 ))}
               </ScrollView>
@@ -3883,6 +4017,17 @@ const styles = StyleSheet.create({
     color: colors.green,
     fontWeight: '800',
   },
+  supportNotificationBadge: {
+    overflow: 'hidden',
+    marginLeft: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 10,
+    backgroundColor: '#e11d48',
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
   drawerRole: {
     paddingTop: 12,
     color: colors.muted,
@@ -3896,6 +4041,104 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     marginTop: 24,
     marginBottom: 10,
+  },
+  notificationPanel: {
+    padding: 14,
+    marginTop: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: '#ffffff',
+    gap: 10,
+  },
+  notificationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  notificationToggle: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#dce9e6',
+    backgroundColor: '#f5faf9',
+    shadowColor: '#1f4b4d',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  darkNotificationToggle: {
+    borderColor: '#475569',
+    backgroundColor: '#273449',
+  },
+  notificationTogglePressed: {
+    opacity: 0.8,
+    transform: [{ scale: 0.99 }],
+  },
+  notificationTitle: {
+    flex: 1,
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  notificationUnreadCount: {
+    overflow: 'hidden',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 10,
+    backgroundColor: '#e11d48',
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  notificationToggleIcon: {
+    overflow: 'hidden',
+    minWidth: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#dcefeb',
+    color: '#176b5b',
+    fontSize: 19,
+    fontWeight: '700',
+    lineHeight: 28,
+    textAlign: 'center',
+  },
+  notificationMarkAll: {
+    color: colors.ink,
+    fontSize: 12,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  notificationFilters: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  notificationFilter: {
+    minWidth: 58,
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: '#e8f5f2',
+  },
+  notificationFilterSelected: {
+    backgroundColor: '#cbe8e2',
+  },
+  notificationFilterText: {
+    color: colors.ink,
+    fontSize: 12,
+    fontWeight: '600',
   },
   centered: {
     flex: 1,

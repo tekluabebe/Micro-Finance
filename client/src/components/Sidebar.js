@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAppContext } from "../pages/context";
+import API from "../services/api";
 import {
   FaTachometerAlt,
   FaUsers,
@@ -45,6 +46,7 @@ export default function Sidebar({ isOpen, setIsSidebarOpen }) {
   const [openFinancials, setOpenFinancials] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [supportRequestCount, setSupportRequestCount] = useState(0);
 
   const texts = {
     Amharic: {
@@ -157,6 +159,26 @@ export default function Sidebar({ isOpen, setIsSidebarOpen }) {
 
     return () => {
       window.removeEventListener("resize", handleResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSupportRequestCount = () => {
+      API.get("/help/requests/inbox/count")
+        .then(({ data }) => {
+          if (active) setSupportRequestCount(Number(data.count) || 0);
+        })
+        .catch((error) => {
+          if (active) console.error("Could not load support request notifications:", error);
+        });
+    };
+
+    loadSupportRequestCount();
+    const intervalId = window.setInterval(loadSupportRequestCount, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
     };
   }, []);
 
@@ -442,6 +464,9 @@ export default function Sidebar({ isOpen, setIsSidebarOpen }) {
             style={getLinkStyle(currentPath === "/help")}
           >
             <FaQuestionCircle style={styles.icon} />
+            {supportRequestCount > 0 && (
+              <span style={styles.supportRequestBadge}>{supportRequestCount}</span>
+            )}
             {(isOpen || isMobile) && t.help}
           </div>
 
@@ -488,6 +513,20 @@ const styles = {
     fontWeight: "bold",
     margin: 0,
     whiteSpace: "nowrap",
+  },
+  supportRequestBadge: {
+    display: "inline-flex",
+    minWidth: "18px",
+    height: "18px",
+    marginLeft: "8px",
+    padding: "0 5px",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: "9px",
+    background: "#e11d48",
+    color: "#ffffff",
+    fontSize: "11px",
+    fontWeight: "700",
   },
 
   toggleBtn: {
